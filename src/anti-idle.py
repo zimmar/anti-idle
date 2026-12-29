@@ -1,7 +1,8 @@
 import os
 import random
 import threading
-import time
+import math
+import ctypes
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pynput.keyboard import Controller
@@ -9,14 +10,16 @@ from pynput.keyboard import Controller
 
 class KeystrokeSimulatorApp:
 
-  def __init__(self, root):
+  def __init__(self, root: tk.Tk):
     self.root = root
     self.root.title("Bildschirmschoner-Blocker")
     self.root.geometry("430x460")
     self.root.resizable(False, False)
+    self.root.after(0, self.disable_minimize_button)
 
     self.is_running = False
     self.worker_thread = None
+    self.stop_event = threading.Event()
     self.keyboard = Controller()
 
     # Pfad für die Dummy-Datei im aktuellen Verzeichnis
@@ -25,6 +28,7 @@ class KeystrokeSimulatorApp:
 
     # Aufräum-Funktion beim Schließen (Klick auf X)
     self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+    self.root.bind("<Map>", self.on_window_map)
 
     # --- GUI Elemente ---
 
@@ -68,10 +72,10 @@ class KeystrokeSimulatorApp:
     )
     self.max_entry.pack(side=tk.LEFT, padx=2)
 
-    # 3. Internes Empfängerfeld (ersetzt Notepad)
+    # 3. Interne Vorschau
     tk.Label(
         root,
-        text="Empfänger-Feld (fängt die Tastenanschläge ab):",
+        text="Interne Vorschau (optional):",
         font=("Arial", 8),
         fg="gray",
     ).pack(pady=(5, 2))
@@ -79,10 +83,8 @@ class KeystrokeSimulatorApp:
         root, width=46, font=("Consolas", 9), bg="#f4f4f4", fg="#333333"
     )
     self.receiver_entry.pack(padx=15)
-    # Event binden: Jedes fertige Wort (Leerzeichen) wird in die Datei geschrieben
-    self.receiver_entry.bind("<space>", self.on_word_received)
 
-    # 4. Status & Start/Stop Button
+    # 4. Status, Start/Stop und Hintergrund-Button
     self.status_label = tk.Label(
         root, text="Status: Gestoppt", fg="red", font=("Arial", 10, "bold")
     )
@@ -99,6 +101,17 @@ class KeystrokeSimulatorApp:
     )
     self.toggle_btn.pack(pady=5)
 
+    self.background_btn = tk.Button(
+        root,
+        text="IN DEN HINTERGRUND",
+        bg="#607D8B",
+        fg="white",
+        font=("Arial", 10, "bold"),
+        width=20,
+        command=self.send_to_background,
+    )
+    self.background_btn.pack(pady=(0, 8))
+
   def load_dictionary(self):
     file_path = filedialog.askopenfilename(filetypes=[("Textdateien", "*.txt")])
     if file_path:
@@ -107,8 +120,55 @@ class KeystrokeSimulatorApp:
           content = file.read()
           self.dict_text.delete("1.0", tk.END)
           self.dict_text.insert(tk.END, content)
-      except Exception as e:
+      except (OSError, UnicodeError) as e:
         messagebox.showerror("Fehler", f"Datei konnte nicht geladen werden:\n{e}")
+  
+  def disable_minimize_button(self):
+    # Deaktiviert die Minimieren-Schaltfläche des Fensters (nur Windows)
+    if os.name != "nt":
+      return
+
+    self.root.update_idletasks()
+    GWL_STYLE = -16
+    WS_MINIMIZEBOX = 0x00020000
+    SC_MINIMIZE = 0xF020
+    MF_BYCOMMAND = 0x00000000
+    MF_DISABLED = 0x00000002
+    MF_GRAYED = 0x00000001
+    SWP_NOMOVE = 0x0002
+    SWP_NOSIZE = 0x0001
+    SWP_NOZORDER = 0x0004
+    SWP_FRAMECHANGED = 0x0020
+
+    hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+    if hwnd == 0:
+      hwnd = self.root.winfo_id()
+
+    style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_STYLE)
+    style_without_minimize = style & ~WS_MINIMIZEBOX
+    ctypes.windll.user32.SetWindowLongW(hwnd, GWL_STYLE, style_without_minimize)
+
+    system_menu = ctypes.windll.user32.GetSystemMenu(hwnd, False)
+    if system_menu:
+      ctypes.windll.user32.EnableMenuItem(
+          system_menu, SC_MINIMIZE, MF_BYCOMMAND | MF_DISABLED | MF_GRAYED
+      )
+
+    ctypes.windll.user32.SetWindowPos(
+        hwnd,
+        0,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+    )
+
+  def on_window_map(self, event: tk.Event):
+    self.root.after(0, self.disable_minimize_button)
+
+  def send_to_background(self):
+    self.root.iconify()
 
   def toggle_simulation(self):
     if not self.is_running:
@@ -125,9 +185,14 @@ class KeystrokeSimulatorApp:
       try:
         self.min_sec = float(self.min_sec_var.get().replace(",", "."))
         self.max_sec = float(self.max_sec_var.get().replace(",", "."))
-        if self.min_sec < 0.1 or self.max_sec < self.min_sec:
+        if (
+            not math.isfinite(self.min_sec)
+            or not math.isfinite(self.max_sec)
+            or self.min_sec < 0.1
+            or self.max_sec < self.min_sec
+        ):
           raise ValueError
-      except ValueError:
+      except (TypeError, ValueError):
         messagebox.showwarning(
             "Warnung",
             "Bitte gültige Zahlen für das Intervall eingeben (Min >= 0.1, Max >="
@@ -143,93 +208,129 @@ class KeystrokeSimulatorApp:
       self.min_entry.config(state=tk.DISABLED)
       self.max_entry.config(state=tk.DISABLED)
 
-      # Dummy-Datei vorbereiten & Fokus auf das interne Empfängerfeld setzen
-      self.reset_dummy_file()
+      # Dummy-Datei vorbereiten & interne Vorschau zurücksetzen
+      if not self.reset_dummy_file():
+        self.toggle_btn.config(text="AN / START", bg="#4CAF50")
+        self.status_label.config(text="Status: Gestoppt", fg="red")
+        self.dict_text.config(state=tk.NORMAL)
+        self.min_entry.config(state=tk.NORMAL)
+        self.max_entry.config(state=tk.NORMAL)
+        self.is_running = False
+        return
+
       self.receiver_entry.delete(0, tk.END)
-      self.receiver_entry.focus_set()
 
       # Thread starten
+      self.stop_event = threading.Event()
       self.worker_thread = threading.Thread(
-          target=self.simulation_loop, daemon=True
+          target=self.simulation_loop,
+          args=(self.stop_event,),
+          daemon=True,
       )
       self.worker_thread.start()
     else:
       # Stoppen & UI freigeben
       self.is_running = False
+      self.stop_event.set()
+      if self.worker_thread is not None and self.worker_thread.is_alive():
+        self.worker_thread.join(timeout=1.0)
       self.toggle_btn.config(text="AN / START", bg="#4CAF50")
       self.status_label.config(text="Status: Gestoppt", fg="red")
       self.dict_text.config(state=tk.NORMAL)
       self.min_entry.config(state=tk.NORMAL)
       self.max_entry.config(state=tk.NORMAL)
 
-  def on_word_received(self, event):
-    """Wird ausgelöst, sobald ein Wort inkl. Leerzeichen im Empfängerfeld gelandet ist."""
-    typed_word = self.receiver_entry.get().strip()
-    if typed_word:
-      self.manage_dummy_file(typed_word)
-    # Empfängerfeld direkt wieder leeren, damit es nicht überläuft
-    self.receiver_entry.delete(0, tk.END)
-    return "break"  # Verhindert, dass das Leerzeichen selbst stehen bleibt
+  def show_error(self, title, message):
+    if threading.current_thread() is threading.main_thread():
+      messagebox.showerror(title, message)
+      return
+    self.root.after(0, lambda: messagebox.showerror(title, message))
+
+  def update_preview_word(self, word):
+    self.root.after(0, lambda w=word: self._set_preview_word(w))
+
+  def _set_preview_word(self, word):
+    try:
+      if not self.root.winfo_exists():
+        return
+      self.receiver_entry.delete(0, tk.END)
+      self.receiver_entry.insert(0, word)
+    except tk.TclError:
+      return
 
   def reset_dummy_file(self):
     try:
       with open(self.dummy_file, "w", encoding="utf-8") as f:
         f.write("")
-    except Exception:
-      pass
+      return True
+    except OSError as exc:
+      messagebox.showerror(
+          "Fehler",
+          f"Die Dummy-Datei konnte nicht erstellt werden:\n{exc}",
+      )
+      return False
 
   def manage_dummy_file(self, word):
-    """Schreibt das abgefangene Wort in die Datei und prüft das 10-KB-Limit."""
+    """Schreibt das gesendete Wort in die Datei und prüft das 10-KB-Limit."""
     try:
-      if (
-          os.path.exists(self.dummy_file)
-          and os.path.getsize(self.dummy_file) >= self.max_size_bytes
-      ):
+      word_with_separator = word + " "
+      word_size = len(word_with_separator.encode("utf-8"))
+      current_size = (
+          os.path.getsize(self.dummy_file)
+          if os.path.exists(self.dummy_file)
+          else 0
+      )
+      if current_size + word_size >= self.max_size_bytes:
         # Datei überschreiben, wenn >= 10 KB
         with open(self.dummy_file, "w", encoding="utf-8") as f:
-          f.write(word + " ")
+          f.write(word_with_separator)
       else:
         # Wort anhängen
         with open(self.dummy_file, "a", encoding="utf-8") as f:
-          f.write(word + " ")
-    except Exception:
-      pass
+          f.write(word_with_separator)
+    except OSError as exc:
+      self.show_error(
+          "Fehler",
+          f"Das Wort konnte nicht in die Dummy-Datei geschrieben werden:\n{exc}",
+      )
 
-  def simulation_loop(self):
-    time.sleep(0.5)
+  def simulation_loop(self, stop_event):
+    stop_event.wait(0.5)
 
-    while self.is_running:
+    while not stop_event.is_set():
       word = random.choice(self.words)
-
-      # Sicherstellen, dass das App-Fenster & Empfängerfeld den Fokus behalten,
-      # falls der Nutzer nicht aktiv woanders arbeitet
-      if self.root.focus_displayof() is not None:
-        self.receiver_entry.focus_set()
 
       # Echte Tastenanschläge inkl. Umlaute senden
       for char in word + " ":
-        if not self.is_running:
+        if stop_event.is_set():
           break
         self.keyboard.type(char)
-        time.sleep(0.04)
+        stop_event.wait(0.04)
+      if stop_event.is_set():
+        break
+
+      self.update_preview_word(word)
+      self.manage_dummy_file(word)
 
       # Zufällige Wartezeit aus dem gewählten Intervall
       wait_time = random.uniform(self.min_sec, self.max_sec)
-      elapsed = 0.0
-      while elapsed < wait_time and self.is_running:
-        time.sleep(0.1)
-        elapsed += 0.1
+      stop_event.wait(wait_time)
 
   def on_closing(self):
     """Löscht die Dummy-Datei sauber beim Beenden der App."""
     self.is_running = False
-    time.sleep(0.2)
+    self.stop_event.set()
+    if self.worker_thread is not None and self.worker_thread.is_alive():
+      self.worker_thread.join(timeout=1.0)
 
     if os.path.exists(self.dummy_file):
       try:
         os.remove(self.dummy_file)
-      except Exception:
-        pass
+      except OSError as exc:
+        messagebox.showerror(
+            "Fehler",
+            f"Die Dummy-Datei konnte nicht gelöscht werden:\n{exc}",
+        )
 
     self.root.destroy()
 

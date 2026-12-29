@@ -1,2 +1,43 @@
 # anti-idle
-Einfaches Script welches Tastenanschläge unter Windows simuliert.
+
+## Python-Applikation zur Simulation von Tastatureingaben unter Windows
+
+### Vorbereitung
+
+pip install pynput pyinstaller
+
+### Der Python-Code (anti_idle.py)
+
+Das Program enthält bereits ein kleines Standard-Wörterbuch, das man aber direkt im Textfeld der App beliebig erweitern oder ersetzen kann.
+
+Um Umlaute (ä, ö, ü, ß) zuverlässig unter Windows zu tippen, wird die Bibliothek pynput benötigt.
+
+Die Windows-Tastenanschläge werden im Textfeld (Empfängerfeld) innerhalb der App geschrieben und anschließen in die dummy_log.txt festgehalten.
+
+Die dummy_log.txt Datei wird nach ca. 10 KByte grösse überschrieben und bei schliessen der App ebenfalls gelöscht.
+
+### Eigenständige .exe-Datei erstellen.
+
+Mit dem Modul PyInstaller generieren ich eine exe-Datei, die auf jedem Windows-System ohne Python-Installation läuft.
+
+Dazu folgende Schritte durchführen:
+
+1. Eingabeaufforderung Öffnen (cmd) oder Powershell
+
+2. In den Ordner navigieren, in dem das anti-idle.py file liegt.
+
+3. Folgenden Befehl ausführen:
+
+pyinstaller --noconsole --onefile --name "<eigner Programname>" anti-idle.py
+
+- --noconsole: Verhindert, dass beim Starten der .exe im Hintergrund ein Konsolenfenster aufgeht.
+
+- --onefile: Packt Python und alle Bibliotheken in eine einzige .exe Datei
+
+- --name: Legt den Namen der fertigen Datei fest.
+
+4. Die neu erstellte .exe-Datei wird im Unterverzeichnis dist erstellt. 
+
+5. Den unterordner build kann man bedenkenloss löschen.
+
+
